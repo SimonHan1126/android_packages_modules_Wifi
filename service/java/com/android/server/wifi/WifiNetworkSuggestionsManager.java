@@ -157,6 +157,14 @@ public class WifiNetworkSuggestionsManager {
     @VisibleForTesting
     public static final int DEFAULT_LINGER_DELAY_MS = 30_000;
 
+
+    // OEM allow-list: apps here are silently approved to place Wi-Fi suggestions.
+    private static final java.util.Set<String> OEM_SUGGESTION_WHITELIST = new android.util.ArraySet<>();
+
+    static {
+        OEM_SUGGESTION_WHITELIST.add("com.tepari.macrostock.macrostock_starter");
+    }
+
     private final WifiContext mContext;
     private final Resources mResources;
     private final Handler mHandler;
@@ -933,7 +941,12 @@ public class WifiNetworkSuggestionsManager {
         if (perAppInfo == null) {
             perAppInfo = new PerAppInfo(uid, packageName, featureId);
             mActiveNetworkSuggestionsPerApp.put(packageName, perAppInfo);
-            if (mWifiPermissionsUtil.checkNetworkCarrierProvisioningPermission(uid)) {
+            Log.i(TAG, "packageName: " + packageName);
+            Log.i(TAG, "OEM_SUGGESTION_WHITELIST.contains(packageName): " + OEM_SUGGESTION_WHITELIST.contains(packageName));
+            if (OEM_SUGGESTION_WHITELIST.contains(packageName)) {
+                perAppInfo.hasUserApproved = true;
+                Log.i(TAG, "OEM auto-approved suggestion app: " + packageName);
+            } else if (mWifiPermissionsUtil.checkNetworkCarrierProvisioningPermission(uid)) {
                 Log.i(TAG, "Setting the carrier provisioning app approved");
                 perAppInfo.hasUserApproved = true;
                 mWifiMetrics.incrementNetworkSuggestionApiUsageNumOfAppInType(
@@ -1619,6 +1632,13 @@ public class WifiNetworkSuggestionsManager {
     }
 
     private void sendUserApprovalDialog(@NonNull String packageName, int uid) {
+
+        if (OEM_SUGGESTION_WHITELIST.contains(packageName)) {
+            setHasUserApprovedForApp(true, uid, packageName);
+            Log.i(TAG, "OEM auto-approved (dialog suppressed) for " + packageName);
+            return;
+        }
+
         CharSequence appName = mFrameworkFacade.getAppName(mContext, packageName, uid);
         mWifiInjector.getWifiDialogManager().createSimpleDialog(
                 mResources.getString(R.string.wifi_suggestion_title),
@@ -1709,6 +1729,12 @@ public class WifiNetworkSuggestionsManager {
         }
         if (mActiveNetworkSuggestionsPerApp.get(packageName).hasUserApproved) {
             return false; // already approved.
+        }
+
+        if (OEM_SUGGESTION_WHITELIST.contains(packageName)) {
+            setHasUserApprovedForApp(true, uid, packageName);
+            Log.i(TAG, "OEM auto-approved (notification suppressed) for " + packageName);
+            return false;
         }
 
         if (mNotificationUpdateTime > mClock.getElapsedSinceBootMillis()) {
